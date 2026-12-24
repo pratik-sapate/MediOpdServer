@@ -1,0 +1,14 @@
+services:
+  - type: web
+    name: mediopd-api
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/health
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: DEMO_READ_ONLY
+        value: "false"
+      - key: FASTAPI_DEBUG
+        value: "false"

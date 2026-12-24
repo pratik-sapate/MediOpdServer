@@ -1,110 +1,73 @@
 # MediOPD Care Backend
 
-This directory contains the Python FastAPI API and PostgreSQL setup for MediOPD Care.
-
-The backend can be deployed independently from the Node.js frontend and is designed for a Docker deployment on [Render](https://render.com/) with a hosted PostgreSQL database.
+The API is implemented in Java with Spring Boot and PostgreSQL. It keeps the existing `/api/*` contract used by the Node.js frontend. The service initializes and seeds its PostgreSQL schema from `src/main/resources/schema.sql` on startup.
 
 ## Run locally
 
-Requirements: Python 3.10+ and PostgreSQL.
+Requirements: Java 21+, Maven 3.9+, and PostgreSQL.
+
+Set a PostgreSQL connection URL and start the service:
 
 ```bash
-cd backend
-python -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-cp .env.example .env
+export DATABASE_URL='postgresql://USER:PASSWORD@HOST:5432/DATABASE?sslmode=require'
+mvn spring-boot:run
 ```
 
-Update `DATABASE_URL` in `backend/.env`, initialize the database, and start the API:
+The service listens on `http://localhost:8000` by default. `DATABASE_URL` may also use the JDBC form `jdbc:postgresql://HOST:5432/DATABASE?sslmode=require`. When the URL contains user information, the service extracts it for the PostgreSQL JDBC driver. `DATABASE_USERNAME` and `DATABASE_PASSWORD` can be set separately when needed.
 
-```bash
-python init_db.py
-python app.py
-```
-
-The local API listens on `http://127.0.0.1:5000`.
+For local development, a simple `.env` file in the service directory is loaded when the process starts. Environment variables already set in the shell take precedence.
 
 ## Environment variables
 
 | Variable | Required | Description |
 | --- | --- | --- |
-| `DATABASE_URL` | Yes | PostgreSQL connection URL, for example `postgresql://user:password@host:5432/database?sslmode=require` |
-| `DEMO_READ_ONLY` | No | Set to `true` to block patient, follow-up and appointment writes. |
-| `FASTAPI_DEBUG` | No | Set to `true` to expose detailed API errors in debug mode. Use `false` in production. |
-| `PORT` | Render supplies this | HTTP port used by the container. The Docker command defaults to `8000`. |
+| `DATABASE_URL` | Yes | PostgreSQL URL. Render supplies the configured value to the service. |
+| `DATABASE_USERNAME` | No | Optional database username override. |
+| `DATABASE_PASSWORD` | No | Optional database password override. |
+| `DEMO_READ_ONLY` | No | Set to `true` to reject patient, follow-up, and appointment writes. Defaults to `false`. |
+| `FASTAPI_DEBUG` | No | Kept for compatibility; set to `true` to expose detailed API errors. Defaults to `false`. |
+| `PORT` | No | HTTP port. Render supplies this automatically; local default is `8000`. |
 
-Do not commit `.env` or database passwords.
+Do not commit database credentials.
 
-## Docker build
+## Docker
 
-Build and run from the repository root:
+Build and run from this repository root:
 
 ```bash
-cd backend
-docker build -t mediopd-backend .
+docker build -t mediopd-api .
 docker run --rm -p 8000:8000 \
   -e DATABASE_URL='postgresql://USER:PASSWORD@HOST:5432/DATABASE?sslmode=require' \
   -e DEMO_READ_ONLY=false \
-  mediopd-backend
+  mediopd-api
 ```
 
-Or run from the repository root while selecting this Dockerfile:
+## Deploy on Render
 
-```bash
-docker build -f backend/Dockerfile -t mediopd-backend backend
-docker run --rm -p 8000:8000 \
-  -e DATABASE_URL='postgresql://USER:PASSWORD@HOST:5432/DATABASE?sslmode=require' \
-  mediopd-backend
-```
+This repository includes a `render.yaml` Blueprint and a multi-stage `Dockerfile`. Create a Render Blueprint from this repository and set the `DATABASE_URL` secret when prompted. The Blueprint uses `/api/health` for health checks and defaults to writable mode with debug details disabled. Set `DEMO_READ_ONLY=true` in Render for a read-only public demo.
 
-At startup the container runs `python init_db.py` to create missing tables and add the sample records, then starts Uvicorn.
+The container listens on Render's `PORT` environment variable and falls back to port `8000` locally.
 
-Health check: `GET http://localhost:8000/api/health`
+## API contract
 
-## Deploy separately on Render
+- `GET /` and `GET /api/health` return their existing health messages. Both routes also support `HEAD`.
+- `GET /api/dashboard`
+- `GET /api/doctors`
+- `GET /api/availability?department=All&visit_date=YYYY-MM-DD`
+- `GET /api/patients?search=...`
+- `POST /api/patients`
+- `GET /api/patients/{patient_id}/history`
+- `GET /api/follow-ups`
+- `POST /api/follow-ups`
+- `PUT /api/follow-ups/{follow_up_id}`
+- `POST /api/appointments`
 
-1. Create a PostgreSQL database in Neon, Supabase, Render, or another managed provider.
-2. Copy the complete PostgreSQL connection URL. Neon and some providers require `sslmode=require`.
-3. Push this repository to GitHub.
-4. In Render, choose **New → Web Service** and connect the repository.
-5. Configure the service:
-   - Runtime: **Docker**
-   - Root Directory: `backend`
-   - Dockerfile Path: `./Dockerfile`
-   - Docker Context: `.`
-   - Health Check Path: `/api/health`
-6. Add these environment variables:
-   - `DATABASE_URL`: your complete PostgreSQL connection URL
-   - `DEMO_READ_ONLY`: `true` for a public read-only demo, or `false` for normal API writes
-   - `FASTAPI_DEBUG`: `false`
-7. Deploy the service.
+The API retains the existing response field names, validation messages, write restrictions, booking reference format, and demo fee fields. API errors use the `{ "error": "..." }` shape consumed by the UI.
 
-Render supplies `PORT` automatically. The public service URL ends with an address such as `https://your-backend.onrender.com`.
-
-Test the deployment:
-
-```bash
-curl https://your-backend.onrender.com/api/health
-curl https://your-backend.onrender.com/api/dashboard
-```
-
-## API notes
-
-- `GET /api/health` is the health endpoint.
-- `GET /api/dashboard`, `/api/doctors`, `/api/availability`, `/api/patients`, `/api/follow-ups`, and patient history endpoints are read-only.
-- `POST /api/patients`, `POST /api/appointments`, and follow-up create/update endpoints require write access.
-- When `DEMO_READ_ONLY=true`, write requests return HTTP 403.
-
-Do not point a public deployment at a real clinic database or enter real patient information.
-
-## Frontend connection
-
-Configure the separately deployed frontend or Node server with:
+The frontend Node service can continue forwarding requests to this backend with:
 
 ```text
 PYTHON_API_URL=https://your-backend.onrender.com
 ```
 
-The frontend does not need CORS changes because Node forwards browser API requests to FastAPI by default.
-
+The setting name remains unchanged for compatibility with the existing frontend deployment.

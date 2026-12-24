@@ -1,18 +1,15 @@
-FROM python:3.12-slim
+FROM maven:3.9.9-eclipse-temurin-21 AS build
+WORKDIR /build
 
-ENV PYTHONUNBUFFERED=1 \
-    PYTHONDONTWRITEBYTECODE=1 \
-    PIP_NO_CACHE_DIR=1 \
-    PIP_DISABLE_PIP_VERSION_CHECK=1
+COPY pom.xml ./
+COPY src ./src
+RUN mvn -B -DskipTests package
 
+FROM eclipse-temurin:21-jre
 WORKDIR /app
 
-COPY requirements.txt ./
-RUN pip install --upgrade pip && pip install -r requirements.txt
-
-COPY . ./
+ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=75.0"
+COPY --from=build /build/target/mediopd-api.jar ./mediopd-api.jar
 
 EXPOSE 8000
-
-CMD ["sh", "-c", "python init_db.py && exec uvicorn app:app --host 0.0.0.0 --port ${PORT:-8000}"]
-
+ENTRYPOINT ["java", "-jar", "/app/mediopd-api.jar"]
