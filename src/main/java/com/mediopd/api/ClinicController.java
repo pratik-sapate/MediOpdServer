@@ -41,9 +41,14 @@ public class ClinicController {
         return Map.of("message", "MediOPD Care API is running");
     }
 
-    @RequestMapping(path = "/api/health", method = {RequestMethod.GET, RequestMethod.HEAD})
+    @RequestMapping(path = {"/api/health", "/health"}, method = {RequestMethod.GET, RequestMethod.HEAD})
     public Map<String, Object> health() {
         return Map.of("message", "Python API is ready");
+    }
+
+    @RequestMapping(path = "/favicon.ico", method = {RequestMethod.GET, RequestMethod.HEAD})
+    public ResponseEntity<Void> favicon() {
+        return ResponseEntity.noContent().build();
     }
 
     @GetMapping("/api/dashboard")
