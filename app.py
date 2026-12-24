@@ -7,6 +7,7 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from database import Database
@@ -31,6 +32,16 @@ def create_app():
                 detail="This public demo is read-only. Changes were not saved. Please do not enter real patient information.",
             )
 
+    def validate_not_past_date(value, field_name, invalid_message):
+        """Match the UI date fields by rejecting dates before today."""
+        try:
+            parsed_date = date.fromisoformat(value)
+        except (TypeError, ValueError) as error:
+            raise HTTPException(status_code=400, detail=invalid_message) from error
+
+        if parsed_date < date.today():
+            raise HTTPException(status_code=400, detail=f"{field_name} cannot be in the past.")
+
     @app.get("/")
     @app.head("/")
     def root():
@@ -54,7 +65,7 @@ def create_app():
         if visit_date:
             try:
                 date.fromisoformat(visit_date)
-            except ValueError as error:
+            except (TypeError, ValueError) as error:
                 raise HTTPException(status_code=400, detail="Use a valid date.") from error
         return clinic.get_availability(department, visit_date)
 
@@ -113,7 +124,7 @@ def create_app():
                 detail="Choose a patient, doctor, follow-up date and time.",
             )
         try:
-            date.fromisoformat(details["due_date"])
+            validate_not_past_date(details["due_date"], "Follow-up date", "Choose a valid follow-up date.")
             details["patient_id"] = int(details["patient_id"])
             details["doctor_id"] = int(details["doctor_id"])
             return clinic.create_follow_up(details)
@@ -131,7 +142,7 @@ def create_app():
                 detail="Choose a doctor, follow-up date and time.",
             )
         try:
-            date.fromisoformat(details["due_date"])
+            validate_not_past_date(details["due_date"], "Follow-up date", "Choose a valid follow-up date.")
             details["doctor_id"] = int(details["doctor_id"])
             follow_up = clinic.update_follow_up(follow_up_id, details)
             if follow_up is None:
@@ -153,10 +164,11 @@ def create_app():
             )
 
         if details.get("appointment_date"):
-            try:
-                date.fromisoformat(details["appointment_date"])
-            except ValueError as error:
-                raise HTTPException(status_code=400, detail="Choose a valid appointment date.") from error
+            validate_not_past_date(
+                details["appointment_date"],
+                "Appointment date",
+                "Choose a valid appointment date.",
+            )
 
         allowed_modes = {"In-Person OPD", "Teleconsultation"}
         if details.get("mode", "In-Person OPD") not in allowed_modes:
@@ -174,6 +186,18 @@ def create_app():
     @app.exception_handler(HTTPException)
     async def http_exception_handler(request: Request, error: HTTPException):
         return JSONResponse(status_code=error.status_code, content={"error": error.detail})
+
+    @app.exception_handler(RequestValidationError)
+    async def request_validation_exception_handler(request: Request, error: RequestValidationError):
+        messages = []
+        for item in error.errors():
+            location = ".".join(str(part) for part in item.get("loc", ()) if part != "body")
+            message = item.get("msg", "Invalid value")
+            messages.append(f"{location}: {message}" if location else message)
+        return JSONResponse(
+            status_code=422,
+            content={"error": "; ".join(messages) or "Invalid request. Check the submitted values."},
+        )
 
     @app.exception_handler(Exception)
     async def handle_error(request: Request, error: Exception):
