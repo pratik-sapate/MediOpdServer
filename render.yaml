@@ -10,3 +10,5 @@ services:
         sync: false
       - key: FASTAPI_DEBUG
         value: "false"
+      - key: ADMIN_SERVICE_TOKEN
+        sync: false

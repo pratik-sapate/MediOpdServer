@@ -69,6 +69,31 @@ ALTER TABLE follow_ups ADD COLUMN IF NOT EXISTS send_sms BOOLEAN NOT NULL DEFAUL
 ALTER TABLE follow_ups ADD COLUMN IF NOT EXISTS send_email BOOLEAN NOT NULL DEFAULT TRUE;
 ALTER TABLE follow_ups ADD COLUMN IF NOT EXISTS add_alert BOOLEAN NOT NULL DEFAULT TRUE;
 
+CREATE TABLE IF NOT EXISTS staff_accounts (
+    id BIGSERIAL PRIMARY KEY,
+    username VARCHAR(80) NOT NULL,
+    role VARCHAR(20) NOT NULL CHECK (role IN ('receptionist', 'doctor', 'admin')),
+    password_salt TEXT NOT NULL,
+    password_hash TEXT NOT NULL,
+    is_active BOOLEAN NOT NULL DEFAULT TRUE,
+    created_by VARCHAR(80),
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    last_login_at TIMESTAMP
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS staff_accounts_username_ci
+    ON staff_accounts (LOWER(username));
+
+CREATE TABLE IF NOT EXISTS admin_activity (
+    id BIGSERIAL PRIMARY KEY,
+    admin_username VARCHAR(80) NOT NULL,
+    action VARCHAR(40) NOT NULL,
+    target_type VARCHAR(40) NOT NULL,
+    target_id BIGINT,
+    summary VARCHAR(240) NOT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
 INSERT INTO doctors (name, specialty, is_available, credentials, experience_years, room_number) VALUES
     ('Dr. Robert Chen', 'Cardiology', TRUE, 'MD', 12, '204'),
     ('Dr. Sarah Jenkins', 'Pediatrics', TRUE, 'MBBS', 8, '108'),
