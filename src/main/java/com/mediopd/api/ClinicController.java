@@ -26,18 +26,13 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 public class ClinicController {
     private static final Logger LOGGER = LoggerFactory.getLogger(ClinicController.class);
-    private static final String READ_ONLY_MESSAGE =
-            "This public demo is read-only. Changes were not saved. Please do not enter real patient information.";
     private final ClinicRepository clinic;
-    private final boolean readOnlyDemo;
     private final boolean debug;
 
     public ClinicController(
             ClinicRepository clinic,
-            @Value("${DEMO_READ_ONLY:false}") boolean readOnlyDemo,
             @Value("${FASTAPI_DEBUG:${FLASK_DEBUG:false}}") boolean debug) {
         this.clinic = clinic;
-        this.readOnlyDemo = readOnlyDemo;
         this.debug = debug;
     }
 
@@ -80,7 +75,6 @@ public class ClinicController {
     @PostMapping("/api/patients")
     public ResponseEntity<Map<String, Object>> registerPatient(
             @RequestBody(required = false) Map<String, Object> request) {
-        requireWriteAccess();
         Map<String, Object> details = bodyOrEmpty(request);
         for (String field : List.of("name", "phone", "age", "gender")) {
             Object value = details.get(field);
@@ -129,7 +123,6 @@ public class ClinicController {
     @PostMapping("/api/follow-ups")
     public ResponseEntity<Map<String, Object>> createFollowUp(
             @RequestBody(required = false) Map<String, Object> request) {
-        requireWriteAccess();
         Map<String, Object> details = bodyOrEmpty(request);
         if (missing(details, "patient_id", "doctor_id", "due_date", "due_time")) {
             throw new ApiException(400, "Choose a patient, doctor, follow-up date and time.");
@@ -151,7 +144,6 @@ public class ClinicController {
     public Map<String, Object> updateFollowUp(
             @PathVariable("follow_up_id") int followUpId,
             @RequestBody(required = false) Map<String, Object> request) {
-        requireWriteAccess();
         Map<String, Object> details = bodyOrEmpty(request);
         if (missing(details, "doctor_id", "due_date", "due_time")) {
             throw new ApiException(400, "Choose a doctor, follow-up date and time.");
@@ -175,7 +167,6 @@ public class ClinicController {
     @PostMapping("/api/appointments")
     public ResponseEntity<Map<String, Object>> bookAppointment(
             @RequestBody(required = false) Map<String, Object> request) {
-        requireWriteAccess();
         Map<String, Object> details = bodyOrEmpty(request);
         if (missing(details, "patient_name", "phone", "doctor_id", "appointment_time")) {
             throw new ApiException(400, "Please fill in the patient name, phone, doctor and time.");
@@ -201,12 +192,6 @@ public class ClinicController {
                     ? (error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage())
                     : "Could not save the appointment. Please try again.";
             throw new ApiException(500, message);
-        }
-    }
-
-    private void requireWriteAccess() {
-        if (readOnlyDemo) {
-            throw new ApiException(403, READ_ONLY_MESSAGE);
         }
     }
 

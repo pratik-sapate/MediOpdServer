@@ -24,7 +24,6 @@ For local development, a simple `.env` file in the service directory is loaded w
 | `DATABASE_URL` | Yes | PostgreSQL URL. Render supplies the configured value to the service. |
 | `DATABASE_USERNAME` | No | Optional database username override. |
 | `DATABASE_PASSWORD` | No | Optional database password override. |
-| `DEMO_READ_ONLY` | No | Set to `true` to reject patient, follow-up, and appointment writes. Defaults to `false`. |
 | `FASTAPI_DEBUG` | No | Kept for compatibility; set to `true` to expose detailed API errors. Defaults to `false`. |
 | `PORT` | No | HTTP port. Render supplies this automatically; local default is `8000`. |
 
@@ -38,13 +37,12 @@ Build and run from this repository root:
 docker build -t mediopd-api .
 docker run --rm -p 8000:8000 \
   -e DATABASE_URL='postgresql://USER:PASSWORD@HOST:5432/DATABASE?sslmode=require' \
-  -e DEMO_READ_ONLY=false \
   mediopd-api
 ```
 
 ## Deploy on Render
 
-This repository includes a `render.yaml` Blueprint and a multi-stage `Dockerfile`. Create a Render Blueprint from this repository and set the `DATABASE_URL` secret when prompted. The Blueprint uses `/api/health` for health checks and defaults to writable mode with debug details disabled. Set `DEMO_READ_ONLY=true` in Render for a read-only public demo.
+This repository includes a `render.yaml` Blueprint and a multi-stage `Dockerfile`. Create a Render Blueprint from this repository and set the `DATABASE_URL` secret when prompted. The Blueprint uses `/api/health` for health checks and runs with debug details disabled.
 
 The container listens on Render's `PORT` environment variable and falls back to port `8000` locally.
 
@@ -62,7 +60,7 @@ The container listens on Render's `PORT` environment variable and falls back to 
 - `PUT /api/follow-ups/{follow_up_id}`
 - `POST /api/appointments`
 
-The API retains the existing response field names, validation messages, write restrictions, booking reference format, and demo fee fields. API errors use the `{ "error": "..." }` shape consumed by the UI.
+The API retains the existing response field names, validation messages, booking reference format, and demo fee fields. API errors use the `{ "error": "..." }` shape consumed by the UI. Role-based write restrictions for doctor sessions are enforced by the Node frontend gateway.
 
 The frontend Node service can continue forwarding requests to this backend with:
 

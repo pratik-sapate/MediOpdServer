@@ -8,7 +8,5 @@ services:
     envVars:
       - key: DATABASE_URL
         sync: false
-      - key: DEMO_READ_ONLY
-        value: "false"
       - key: FASTAPI_DEBUG
         value: "false"
