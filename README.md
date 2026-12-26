@@ -4,16 +4,28 @@ The API is implemented in Java with Spring Boot and PostgreSQL. It keeps the exi
 
 ## Run locally
 
-Requirements: Java 21+, Maven 3.9+, and PostgreSQL.
+### Quick start (Docker Compose)
 
-Set a PostgreSQL connection URL and start the service:
+Requirements: Docker Engine and the Docker Compose plugin. From the repository root, run:
 
 ```bash
-export DATABASE_URL='postgresql://USER:PASSWORD@HOST:5432/DATABASE?sslmode=require'
+docker compose up --build
+```
+
+This starts PostgreSQL and the API, waits for the database to become healthy, and initializes/seeds the schema. Verify it with `curl http://localhost:8000/api/health`. Stop the services with `Ctrl+C`, or run `docker compose down` in another terminal. Database data is kept in a named volume.
+
+### Run with local Java/Maven
+
+Requirements: Java 21+, Maven 3.9+, and a reachable PostgreSQL database. Set the connection details and start the service:
+
+```bash
+export DATABASE_URL='jdbc:postgresql://localhost:5432/DATABASE'
+export DATABASE_USERNAME='USER'
+export DATABASE_PASSWORD='PASSWORD'
 mvn spring-boot:run
 ```
 
-The service listens on `http://localhost:8000` by default. `DATABASE_URL` may also use the JDBC form `jdbc:postgresql://HOST:5432/DATABASE?sslmode=require`. When the URL contains user information, the service extracts it for the PostgreSQL JDBC driver. `DATABASE_USERNAME` and `DATABASE_PASSWORD` can be set separately when needed.
+The service listens on `http://localhost:8000` by default. `DATABASE_URL` may use a JDBC URL or a PostgreSQL URL such as `postgresql://USER:PASSWORD@HOST:5432/DATABASE?sslmode=require`. When the URL contains user information, the service extracts it for the PostgreSQL JDBC driver. `DATABASE_USERNAME` and `DATABASE_PASSWORD` can be set separately or used as overrides.
 
 For local development, a simple `.env` file in the service directory is loaded when the process starts. Environment variables already set in the shell take precedence.
 
