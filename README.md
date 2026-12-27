@@ -12,14 +12,14 @@ Requirements: Docker Engine and the Docker Compose plugin. From the repository r
 docker compose up --build
 ```
 
-This starts PostgreSQL and the API, waits for the database to become healthy, and initializes/seeds the schema. Verify it with `curl http://localhost:8000/api/health`. Stop the services with `Ctrl+C`, or run `docker compose down` in another terminal. Database data is kept in a named volume.
+This starts PostgreSQL and the API, waits for the database to become healthy, and initializes/seeds the schema. PostgreSQL is published on host port `5433` by default to avoid colliding with a local PostgreSQL service on `5432`; set `POSTGRES_PORT` to choose another host port. Verify the API with `curl http://localhost:8000/api/health`. Stop the services with `Ctrl+C`, or run `docker compose down` in another terminal. Database data is kept in a named volume.
 
 ### Run with local Java/Maven
 
 Requirements: Java 21+, Maven 3.9+, and a reachable PostgreSQL database. Set the connection details and start the service:
 
 ```bash
-export DATABASE_URL='jdbc:postgresql://localhost:5432/DATABASE'
+export DATABASE_URL='jdbc:postgresql://localhost:5433/DATABASE'
 export DATABASE_USERNAME='USER'
 export DATABASE_PASSWORD='PASSWORD'
 mvn spring-boot:run
@@ -37,7 +37,7 @@ For local development, a simple `.env` file in the service directory is loaded w
 | `DATABASE_USERNAME` | No | Optional database username override. |
 | `DATABASE_PASSWORD` | No | Optional database password override. |
 | `FASTAPI_DEBUG` | No | Kept for compatibility; set to `true` to expose detailed API errors. Defaults to `false`. |
-| `ADMIN_SESSION_VERIFY_URL` | No | Node session verification URL used to authorize administrator management requests. Defaults to the deployed MediOPD frontend URL. |
+| `ADMIN_SESSION_VERIFY_URL` | No | Node session verification URL used to authorize administrator management requests. Defaults to `http://localhost:3000/auth/verify-session` for local development; the Render Blueprint sets the deployed frontend URL. |
 | `PORT` | No | HTTP port. Render supplies this automatically; local default is `8000`. |
 
 Do not commit database credentials.
@@ -72,7 +72,10 @@ The container listens on Render's `PORT` environment variable and falls back to 
 - `POST /api/follow-ups`
 - `PUT /api/follow-ups/{follow_up_id}`
 - `POST /api/appointments`
-- `/api/admin/authenticate` validates staff sign-in credentials. Other `/api/admin/*` routes require an administrator session supplied by the Node gateway and verified through `ADMIN_SESSION_VERIFY_URL`. They support doctor directory management, staff account management and admin activity history.
+- `/api/admin/authenticate` validates staff sign-in credentials. Other `/api/admin/*` routes require an administrator session supplied by the Node gateway and verified through `ADMIN_SESSION_VERIFY_URL`. They support doctor profile and optional doctor login management, receptionist/admin accounts, review history and admin activity.
+- `GET /api/admin/performance` reports doctor patients with appointments and appointment totals, plus receptionist patient registrations and bookings for the last 30 days. Patient and appointment creator usernames are recorded on new writes through the Node gateway.
+- `GET/POST /api/admin/doctors/{id}/reviews` and `GET/POST /api/admin/staff/{id}/reviews` store dated reviews, 1–5 ratings, notes, reviewer usernames and next review dates. Review records remain attached when an account is soft-deleted.
+- `DELETE /api/admin/doctors/{id}` soft-deletes a doctor profile and its linked sign-in. `DELETE /api/admin/staff/{id}` soft-deletes receptionist accounts and unlinked legacy doctor logins. Linked doctor access is managed from its doctor profile; records and review history remain in PostgreSQL.
 
 The API retains the existing response field names, validation messages, booking reference format, and demo fee fields. API errors use the `{ "error": "..." }` shape consumed by the UI. Role-based write restrictions for doctor sessions are enforced by the Node frontend gateway.
 
@@ -82,6 +85,6 @@ The frontend Node service can continue forwarding requests to this backend with:
 PYTHON_API_URL=https://your-backend.onrender.com
 ```
 
-For local development, set `ADMIN_SESSION_VERIFY_URL=http://localhost:3000/auth/verify-session` when running the Java API directly. The Docker Compose configuration points the API container to `host.docker.internal:3000` by default.
+For local development, the Java API uses the local Node session verifier by default. The Docker Compose configuration points the API container to `host.docker.internal:3000` so it can reach the frontend running on the host.
 
 The setting name remains unchanged for compatibility with the existing frontend deployment.

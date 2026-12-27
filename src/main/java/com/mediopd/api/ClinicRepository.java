@@ -29,8 +29,8 @@ public class ClinicRepository {
                      WHERE visit_date = CURRENT_DATE AND status = 'Waiting') AS waiting_count,
                     (SELECT COUNT(*) FROM follow_ups
                      WHERE due_date = CURRENT_DATE AND add_alert = TRUE) AS follow_ups_due,
-                    (SELECT COUNT(*) FROM doctors WHERE is_available) AS doctors_available,
-                    (SELECT COUNT(*) FROM doctors) AS doctors_total
+                    (SELECT COUNT(*) FROM doctors WHERE is_available AND is_deleted = FALSE) AS doctors_available,
+                    (SELECT COUNT(*) FROM doctors WHERE is_deleted = FALSE) AS doctors_total
                 """);
 
         List<Map<String, Object>> queue = jdbc.queryForList("""
@@ -68,6 +68,7 @@ public class ClinicRepository {
                 SELECT id, name, specialty, is_available, credentials,
                        experience_years, room_number
                 FROM doctors
+                WHERE is_deleted = FALSE
                 ORDER BY name
                 """);
     }
@@ -76,7 +77,7 @@ public class ClinicRepository {
         List<Map<String, Object>> doctors = jdbc.queryForList("""
                 SELECT id, name, specialty, credentials, experience_years, room_number
                 FROM doctors
-                WHERE is_available = TRUE
+                WHERE is_available = TRUE AND is_deleted = FALSE
                   AND (? = 'All' OR specialty = ?)
                 ORDER BY name
                 """, department, department);
@@ -123,12 +124,12 @@ public class ClinicRepository {
         }
 
         return jdbc.queryForMap("""
-                INSERT INTO patients (name, phone, age, gender)
-                VALUES (?, ?, ?, ?)
+                INSERT INTO patients (name, phone, age, gender, created_by_username)
+                VALUES (?, ?, ?, ?, ?)
                 RETURNING id, 'MC-' || LPAD(id::text, 6, '0') AS uhid,
                           name, phone, email, age, gender
                 """, string(details.get("name")).trim(), string(details.get("phone")).trim(),
-                details.get("age"), details.get("gender"));
+                details.get("age"), details.get("gender"), details.get("created_by_username"));
     }
 
     public Map<String, Object> getPatientHistory(int patientId) {
@@ -189,7 +190,7 @@ public class ClinicRepository {
         if (jdbc.queryForList("SELECT id FROM patients WHERE id = ?", patientId).isEmpty()) {
             throw new IllegalArgumentException("Choose a patient from the list.");
         }
-        if (jdbc.queryForList("SELECT id FROM doctors WHERE id = ?", doctorId).isEmpty()) {
+        if (jdbc.queryForList("SELECT id FROM doctors WHERE id = ? AND is_deleted = FALSE", doctorId).isEmpty()) {
             throw new IllegalArgumentException("Choose a doctor from the list.");
         }
 
@@ -208,7 +209,7 @@ public class ClinicRepository {
     @Transactional
     public Map<String, Object> updateFollowUp(int followUpId, Map<String, Object> details) {
         int doctorId = integer(details.get("doctor_id"));
-        if (jdbc.queryForList("SELECT id FROM doctors WHERE id = ?", doctorId).isEmpty()) {
+        if (jdbc.queryForList("SELECT id FROM doctors WHERE id = ? AND is_deleted = FALSE", doctorId).isEmpty()) {
             throw new IllegalArgumentException("Choose a doctor from the list.");
         }
 
@@ -233,7 +234,7 @@ public class ClinicRepository {
         Object appointmentMode = details.getOrDefault("mode", "In-Person OPD");
 
         if (jdbc.queryForList(
-                "SELECT id FROM doctors WHERE id = ? AND is_available = TRUE", doctorId).isEmpty()) {
+                "SELECT id FROM doctors WHERE id = ? AND is_available = TRUE AND is_deleted = FALSE", doctorId).isEmpty()) {
             throw new IllegalArgumentException("Choose a doctor who is currently available.");
         }
 
@@ -259,10 +260,11 @@ public class ClinicRepository {
                     """, details.get("patient_name"), blankToNull(details.get("email")), patientId);
         } else {
             Map<String, Object> insertedPatient = jdbc.queryForMap("""
-                    INSERT INTO patients (name, phone, email)
-                    VALUES (?, ?, ?)
+                    INSERT INTO patients (name, phone, email, created_by_username)
+                    VALUES (?, ?, ?, ?)
                     RETURNING id
-                    """, details.get("patient_name"), phone, blankToNull(details.get("email")));
+                    """, details.get("patient_name"), phone, blankToNull(details.get("email")),
+                    blankToNull(details.get("created_by_username")));
             patientId = integer(insertedPatient.get("id"));
         }
 
@@ -276,12 +278,12 @@ public class ClinicRepository {
         Map<String, Object> insertedAppointment = jdbc.queryForMap("""
                 INSERT INTO appointments
                     (patient_id, doctor_id, visit_date, appointment_time,
-                     token_number, status, reason, mode)
+                     token_number, status, reason, mode, created_by_username)
                 VALUES (?, ?, COALESCE(?::date, CURRENT_DATE), ?::time, ?,
-                        'Waiting', ?, ?)
+                        'Waiting', ?, ?, ?)
                 RETURNING id
                 """, patientId, doctorId, appointmentDate, appointmentTime, tokenNumber,
-                blankToNull(details.get("reason")), appointmentMode);
+                blankToNull(details.get("reason")), appointmentMode, blankToNull(details.get("created_by_username")));
         int appointmentId = integer(insertedAppointment.get("id"));
 
         Map<String, Object> appointment = jdbc.queryForMap("""

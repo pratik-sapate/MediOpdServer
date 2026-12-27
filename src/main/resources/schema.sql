@@ -6,12 +6,18 @@ CREATE TABLE IF NOT EXISTS doctors (
     is_available BOOLEAN NOT NULL DEFAULT TRUE,
     credentials VARCHAR(60),
     experience_years INTEGER,
-    room_number VARCHAR(30)
+    room_number VARCHAR(30),
+    start_date DATE,
+    next_review_date DATE,
+    is_deleted BOOLEAN NOT NULL DEFAULT FALSE
 );
 
+ALTER TABLE doctors ADD COLUMN IF NOT EXISTS is_deleted BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE doctors ADD COLUMN IF NOT EXISTS credentials VARCHAR(60);
 ALTER TABLE doctors ADD COLUMN IF NOT EXISTS experience_years INTEGER;
 ALTER TABLE doctors ADD COLUMN IF NOT EXISTS room_number VARCHAR(30);
+ALTER TABLE doctors ADD COLUMN IF NOT EXISTS start_date DATE;
+ALTER TABLE doctors ADD COLUMN IF NOT EXISTS next_review_date DATE;
 
 CREATE TABLE IF NOT EXISTS patients (
     id SERIAL PRIMARY KEY,
@@ -22,6 +28,7 @@ CREATE TABLE IF NOT EXISTS patients (
     gender VARCHAR(30),
     blood_group VARCHAR(10),
     allergies TEXT,
+    created_by_username VARCHAR(80),
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -30,6 +37,7 @@ ALTER TABLE patients ADD COLUMN IF NOT EXISTS age INTEGER;
 ALTER TABLE patients ADD COLUMN IF NOT EXISTS gender VARCHAR(30);
 ALTER TABLE patients ADD COLUMN IF NOT EXISTS blood_group VARCHAR(10);
 ALTER TABLE patients ADD COLUMN IF NOT EXISTS allergies TEXT;
+ALTER TABLE patients ADD COLUMN IF NOT EXISTS created_by_username VARCHAR(80);
 
 CREATE TABLE IF NOT EXISTS appointments (
     id SERIAL PRIMARY KEY,
@@ -45,6 +53,8 @@ CREATE TABLE IF NOT EXISTS appointments (
     diagnosis TEXT,
     prescription TEXT,
     lab_report TEXT,
+    created_by_username VARCHAR(80),
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     UNIQUE (visit_date, token_number)
 );
 
@@ -52,6 +62,8 @@ ALTER TABLE appointments ADD COLUMN IF NOT EXISTS mode VARCHAR(40) NOT NULL DEFA
 ALTER TABLE appointments ADD COLUMN IF NOT EXISTS diagnosis TEXT;
 ALTER TABLE appointments ADD COLUMN IF NOT EXISTS prescription TEXT;
 ALTER TABLE appointments ADD COLUMN IF NOT EXISTS lab_report TEXT;
+ALTER TABLE appointments ADD COLUMN IF NOT EXISTS created_by_username VARCHAR(80);
+ALTER TABLE appointments ADD COLUMN IF NOT EXISTS created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP;
 
 CREATE TABLE IF NOT EXISTS follow_ups (
     id SERIAL PRIMARY KEY,
@@ -73,16 +85,26 @@ CREATE TABLE IF NOT EXISTS staff_accounts (
     id BIGSERIAL PRIMARY KEY,
     username VARCHAR(80) NOT NULL,
     role VARCHAR(20) NOT NULL CHECK (role IN ('receptionist', 'doctor', 'admin')),
+    doctor_id INTEGER REFERENCES doctors(id),
+    start_date DATE,
+    next_review_date DATE,
     password_salt TEXT NOT NULL,
     password_hash TEXT NOT NULL,
     is_active BOOLEAN NOT NULL DEFAULT TRUE,
+    is_deleted BOOLEAN NOT NULL DEFAULT FALSE,
     created_by VARCHAR(80),
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     last_login_at TIMESTAMP
 );
 
+ALTER TABLE staff_accounts ADD COLUMN IF NOT EXISTS is_deleted BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE staff_accounts ADD COLUMN IF NOT EXISTS doctor_id INTEGER REFERENCES doctors(id);
+ALTER TABLE staff_accounts ADD COLUMN IF NOT EXISTS start_date DATE;
+ALTER TABLE staff_accounts ADD COLUMN IF NOT EXISTS next_review_date DATE;
 CREATE UNIQUE INDEX IF NOT EXISTS staff_accounts_username_ci
     ON staff_accounts (LOWER(username));
+CREATE UNIQUE INDEX IF NOT EXISTS staff_accounts_doctor_id_unique
+    ON staff_accounts (doctor_id) WHERE doctor_id IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS admin_activity (
     id BIGSERIAL PRIMARY KEY,
@@ -93,6 +115,23 @@ CREATE TABLE IF NOT EXISTS admin_activity (
     summary VARCHAR(240) NOT NULL,
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+
+CREATE TABLE IF NOT EXISTS staff_reviews (
+    id BIGSERIAL PRIMARY KEY,
+    doctor_id INTEGER REFERENCES doctors(id),
+    staff_account_id BIGINT REFERENCES staff_accounts(id),
+    reviewer_username VARCHAR(80) NOT NULL,
+    review_date DATE NOT NULL DEFAULT CURRENT_DATE,
+    rating SMALLINT NOT NULL CHECK (rating BETWEEN 1 AND 5),
+    notes VARCHAR(2000) NOT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CHECK ((doctor_id IS NOT NULL) <> (staff_account_id IS NOT NULL))
+);
+
+CREATE INDEX IF NOT EXISTS staff_reviews_doctor_date_idx
+    ON staff_reviews (doctor_id, review_date DESC) WHERE doctor_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS staff_reviews_account_date_idx
+    ON staff_reviews (staff_account_id, review_date DESC) WHERE staff_account_id IS NOT NULL;
 
 INSERT INTO doctors (name, specialty, is_available, credentials, experience_years, room_number) VALUES
     ('Dr. Robert Chen', 'Cardiology', TRUE, 'MD', 12, '204'),
