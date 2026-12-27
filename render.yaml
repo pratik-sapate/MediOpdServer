@@ -10,5 +10,5 @@ services:
         sync: false
       - key: FASTAPI_DEBUG
         value: "false"
-      - key: ADMIN_SERVICE_TOKEN
-        sync: false
+      - key: ADMIN_SESSION_VERIFY_URL
+        value: https://medicore-public-demo.onrender.com/auth/verify-session

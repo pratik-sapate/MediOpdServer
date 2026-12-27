@@ -19,6 +19,8 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     depends_on:
       db:
         condition: service_healthy
@@ -26,7 +28,7 @@ services:
       DATABASE_URL: jdbc:postgresql://db:5432/${POSTGRES_DB:-mediopd}
       DATABASE_USERNAME: ${POSTGRES_USER:-mediopd}
       DATABASE_PASSWORD: ${POSTGRES_PASSWORD:-mediopd_local_only}
-      ADMIN_SERVICE_TOKEN: ${ADMIN_SERVICE_TOKEN:-local-dev-token}
+      ADMIN_SESSION_VERIFY_URL: ${ADMIN_SESSION_VERIFY_URL:-http://host.docker.internal:3000/auth/verify-session}
       FASTAPI_DEBUG: "false"
       PORT: "8000"
     ports:

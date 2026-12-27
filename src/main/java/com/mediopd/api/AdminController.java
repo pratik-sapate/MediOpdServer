@@ -1,11 +1,23 @@
 package com.mediopd.api;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.io.IOException;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
+import java.time.Duration;
+import java.util.ArrayDeque;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.Locale;
 import javax.crypto.SecretKeyFactory;
 import javax.crypto.spec.PBEKeySpec;
 import org.springframework.beans.factory.annotation.Value;
@@ -31,23 +43,34 @@ public class AdminController {
     private static final int PASSWORD_BYTES = 32;
     private static final List<String> STAFF_ROLES = List.of("admin", "doctor", "receptionist");
     private final JdbcTemplate jdbc;
-    private final String serviceToken;
+    private final String sessionVerifyUrl;
+    private final ObjectMapper objectMapper;
+    private final HttpClient httpClient = HttpClient.newBuilder()
+            .connectTimeout(Duration.ofSeconds(2))
+            .build();
     private final SecureRandom secureRandom = new SecureRandom();
+    private final Map<String, ArrayDeque<Long>> failedLogins = new LinkedHashMap<>();
 
-    public AdminController(JdbcTemplate jdbc, @Value("${ADMIN_SERVICE_TOKEN:}") String serviceToken) {
+    public AdminController(
+            JdbcTemplate jdbc,
+            ObjectMapper objectMapper,
+            @Value("${admin.session.verify-url}") String sessionVerifyUrl) {
         this.jdbc = jdbc;
-        this.serviceToken = serviceToken == null ? "" : serviceToken;
+        this.objectMapper = objectMapper;
+        this.sessionVerifyUrl = sessionVerifyUrl;
     }
 
     @PostMapping("/authenticate")
     public Map<String, Object> authenticate(
-            @RequestHeader(value = "X-Admin-Service-Key", required = false) String serviceKey,
             @RequestBody(required = false) Map<String, Object> body) {
-        authorize(serviceKey);
         Map<String, Object> details = body == null ? Map.of() : body;
         String username = text(details.get("username")).trim();
         String role = text(details.get("role"));
         String password = text(details.get("password"));
+        String loginKey = username.toLowerCase(Locale.ROOT);
+        if (isLoginThrottled(loginKey)) {
+            throw new ApiException(429, "Too many attempts. Try again in 15 minutes.");
+        }
         List<Map<String, Object>> rows = jdbc.queryForList(
                 "SELECT id, username, password_salt, password_hash FROM staff_accounts "
                         + "WHERE LOWER(username) = LOWER(?) AND role = ? AND is_active = TRUE",
@@ -60,14 +83,18 @@ public class AdminController {
         } else {
             matches = passwordMatches(password, text(account.get("password_salt")), text(account.get("password_hash")));
         }
-        if (!matches) throw new ApiException(401, "Username or password is incorrect.");
+        if (!matches) {
+            recordLoginFailure(loginKey);
+            throw new ApiException(401, "Username or password is incorrect.");
+        }
+        clearLoginFailures(loginKey);
         jdbc.update("UPDATE staff_accounts SET last_login_at = CURRENT_TIMESTAMP WHERE id = ?", account.get("id"));
         return Map.of("username", account.get("username"));
     }
 
     @GetMapping("/overview")
-    public Map<String, Object> overview(@RequestHeader(value = "X-Admin-Service-Key", required = false) String serviceKey) {
-        authorize(serviceKey);
+    public Map<String, Object> overview(@RequestHeader(value = "X-Admin-Session", required = false) String sessionToken) {
+        authorize(sessionToken);
         return jdbc.queryForMap("""
                 SELECT
                     (SELECT COUNT(*)::int FROM doctors) AS doctors_total,
@@ -79,8 +106,8 @@ public class AdminController {
     }
 
     @GetMapping("/doctors")
-    public Map<String, Object> doctors(@RequestHeader(value = "X-Admin-Service-Key", required = false) String serviceKey) {
-        authorize(serviceKey);
+    public Map<String, Object> doctors(@RequestHeader(value = "X-Admin-Session", required = false) String sessionToken) {
+        authorize(sessionToken);
         return Map.of("doctors", jdbc.queryForList(
                 "SELECT id, name, specialty, is_available, credentials, experience_years, room_number "
                         + "FROM doctors ORDER BY name"));
@@ -89,9 +116,9 @@ public class AdminController {
     @PostMapping("/doctors")
     @Transactional
     public ResponseEntity<Map<String, Object>> createDoctor(
-            @RequestHeader(value = "X-Admin-Service-Key", required = false) String serviceKey,
+            @RequestHeader(value = "X-Admin-Session", required = false) String sessionToken,
             @RequestBody(required = false) Map<String, Object> body) {
-        authorize(serviceKey);
+        authorize(sessionToken);
         Map<String, Object> details = body == null ? Map.of() : body;
         String name = text(details.get("name")).trim();
         String specialty = text(details.get("specialty")).trim();
@@ -117,10 +144,10 @@ public class AdminController {
     @PatchMapping("/doctors/{id}")
     @Transactional
     public Map<String, Object> updateDoctor(
-            @RequestHeader(value = "X-Admin-Service-Key", required = false) String serviceKey,
+            @RequestHeader(value = "X-Admin-Session", required = false) String sessionToken,
             @PathVariable int id,
             @RequestBody(required = false) Map<String, Object> body) {
-        authorize(serviceKey);
+        authorize(sessionToken);
         Map<String, Object> details = body == null ? Map.of() : body;
         String name = text(details.get("name")).trim();
         String specialty = text(details.get("specialty")).trim();
@@ -149,8 +176,8 @@ public class AdminController {
     }
 
     @GetMapping("/staff")
-    public Map<String, Object> staff(@RequestHeader(value = "X-Admin-Service-Key", required = false) String serviceKey) {
-        authorize(serviceKey);
+    public Map<String, Object> staff(@RequestHeader(value = "X-Admin-Session", required = false) String sessionToken) {
+        authorize(sessionToken);
         return Map.of("staff", jdbc.queryForList("""
                 SELECT id, username, role, is_active, created_by, created_at, last_login_at
                 FROM staff_accounts ORDER BY created_at DESC, id DESC
@@ -160,9 +187,9 @@ public class AdminController {
     @PostMapping("/staff")
     @Transactional
     public ResponseEntity<Map<String, Object>> createStaff(
-            @RequestHeader(value = "X-Admin-Service-Key", required = false) String serviceKey,
+            @RequestHeader(value = "X-Admin-Session", required = false) String sessionToken,
             @RequestBody(required = false) Map<String, Object> body) {
-        authorize(serviceKey);
+        authorize(sessionToken);
         Map<String, Object> details = body == null ? Map.of() : body;
         String username = text(details.get("username")).trim();
         String role = text(details.get("role"));
@@ -190,10 +217,10 @@ public class AdminController {
     @PatchMapping("/staff/{id}")
     @Transactional
     public Map<String, Object> updateStaff(
-            @RequestHeader(value = "X-Admin-Service-Key", required = false) String serviceKey,
+            @RequestHeader(value = "X-Admin-Session", required = false) String sessionToken,
             @PathVariable long id,
             @RequestBody(required = false) Map<String, Object> body) {
-        authorize(serviceKey);
+        authorize(sessionToken);
         Map<String, Object> details = body == null ? Map.of() : body;
         if (!(details.get("is_active") instanceof Boolean active)) {
             throw new ApiException(400, "Choose whether the staff account should be active.");
@@ -225,10 +252,10 @@ public class AdminController {
     @PutMapping("/staff/{id}/password")
     @Transactional
     public Map<String, Object> resetPassword(
-            @RequestHeader(value = "X-Admin-Service-Key", required = false) String serviceKey,
+            @RequestHeader(value = "X-Admin-Session", required = false) String sessionToken,
             @PathVariable long id,
             @RequestBody(required = false) Map<String, Object> body) {
-        authorize(serviceKey);
+        authorize(sessionToken);
         Map<String, Object> details = body == null ? Map.of() : body;
         String password = text(details.get("password"));
         validatePassword(password);
@@ -245,19 +272,70 @@ public class AdminController {
     }
 
     @GetMapping("/activity")
-    public Map<String, Object> activity(@RequestHeader(value = "X-Admin-Service-Key", required = false) String serviceKey) {
-        authorize(serviceKey);
+    public Map<String, Object> activity(@RequestHeader(value = "X-Admin-Session", required = false) String sessionToken) {
+        authorize(sessionToken);
         return Map.of("activity", jdbc.queryForList("""
                 SELECT id, admin_username, action, target_type, target_id, summary, created_at
                 FROM admin_activity ORDER BY created_at DESC, id DESC LIMIT 30
                 """));
     }
 
-    private void authorize(String providedToken) {
-        if (serviceToken.isBlank() || providedToken == null || !MessageDigest.isEqual(
-                serviceToken.getBytes(StandardCharsets.UTF_8), providedToken.getBytes(StandardCharsets.UTF_8))) {
-            throw new ApiException(403, "Administrator service access is not configured.");
+    private void authorize(String sessionToken) {
+        if (sessionToken == null || sessionToken.isBlank()) {
+            throw new ApiException(403, "Administrator access is required.");
         }
+        try {
+            HttpRequest request = HttpRequest.newBuilder(URI.create(sessionVerifyUrl))
+                    .timeout(Duration.ofSeconds(4))
+                    .header("X-Session-Token", sessionToken)
+                    .POST(HttpRequest.BodyPublishers.noBody())
+                    .build();
+            HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            if (response.statusCode() == 401 || response.statusCode() == 403) {
+                throw new ApiException(403, "Administrator access is required.");
+            }
+            if (response.statusCode() < 200 || response.statusCode() >= 300) {
+                throw new ApiException(503, "Administrator session could not be verified.");
+            }
+            JsonNode session = objectMapper.readTree(response.body());
+            if (!"admin".equals(session.path("role").asText())) {
+                throw new ApiException(403, "Administrator access is required.");
+            }
+        } catch (ApiException error) {
+            throw error;
+        } catch (InterruptedException error) {
+            Thread.currentThread().interrupt();
+            throw new ApiException(503, "Administrator session could not be verified.");
+        } catch (IOException | IllegalArgumentException error) {
+            throw new ApiException(503, "Administrator session could not be verified.");
+        }
+    }
+
+    private synchronized boolean isLoginThrottled(String loginKey) {
+        long now = System.currentTimeMillis();
+        ArrayDeque<Long> attempts = failedLogins.get(loginKey);
+        if (attempts == null) return false;
+        while (!attempts.isEmpty() && now - attempts.peekFirst() >= 15 * 60 * 1000L) attempts.removeFirst();
+        if (attempts.isEmpty()) {
+            failedLogins.remove(loginKey);
+            return false;
+        }
+        return attempts.size() >= 10;
+    }
+
+    private synchronized void recordLoginFailure(String loginKey) {
+        ArrayDeque<Long> attempts = failedLogins.computeIfAbsent(loginKey, ignored -> new ArrayDeque<>());
+        attempts.addLast(System.currentTimeMillis());
+        while (failedLogins.size() > 10_000) {
+            Iterator<String> oldest = failedLogins.keySet().iterator();
+            if (!oldest.hasNext()) break;
+            oldest.next();
+            oldest.remove();
+        }
+    }
+
+    private synchronized void clearLoginFailures(String loginKey) {
+        failedLogins.remove(loginKey);
     }
 
     private void logActivity(String adminUsername, String action, String targetType, Object targetId, String summary) {

@@ -37,7 +37,7 @@ For local development, a simple `.env` file in the service directory is loaded w
 | `DATABASE_USERNAME` | No | Optional database username override. |
 | `DATABASE_PASSWORD` | No | Optional database password override. |
 | `FASTAPI_DEBUG` | No | Kept for compatibility; set to `true` to expose detailed API errors. Defaults to `false`. |
-| `ADMIN_SERVICE_TOKEN` | Yes for admin tools | Shared secret that must match the Node frontend service. It protects staff authentication and all administrator management routes. |
+| `ADMIN_SESSION_VERIFY_URL` | No | Node session verification URL used to authorize administrator management requests. Defaults to the deployed MediOPD frontend URL. |
 | `PORT` | No | HTTP port. Render supplies this automatically; local default is `8000`. |
 
 Do not commit database credentials.
@@ -55,7 +55,7 @@ docker run --rm -p 8000:8000 \
 
 ## Deploy on Render
 
-This repository includes a `render.yaml` Blueprint and a multi-stage `Dockerfile`. Create a Render Blueprint from this repository and set the `DATABASE_URL` and `ADMIN_SERVICE_TOKEN` secrets when prompted. Set the same `ADMIN_SERVICE_TOKEN` in the frontend Render service. The Blueprint uses `/api/health` for health checks and runs with debug details disabled.
+This repository includes a `render.yaml` Blueprint and a multi-stage `Dockerfile`. Create a Render Blueprint from this repository and set the `DATABASE_URL` secret when prompted. The Java API verifies administrator sessions through the Node frontend, so no shared service token is needed. The Blueprint uses `/api/health` for health checks and runs with debug details disabled.
 
 The container listens on Render's `PORT` environment variable and falls back to port `8000` locally.
 
@@ -72,7 +72,7 @@ The container listens on Render's `PORT` environment variable and falls back to 
 - `POST /api/follow-ups`
 - `PUT /api/follow-ups/{follow_up_id}`
 - `POST /api/appointments`
-- `/api/admin/*` is reserved for the Node gateway and requires `X-Admin-Service-Key` to match `ADMIN_SERVICE_TOKEN`. It supports staff sign-in, doctor directory management, staff account management and admin activity history.
+- `/api/admin/authenticate` validates staff sign-in credentials. Other `/api/admin/*` routes require an administrator session supplied by the Node gateway and verified through `ADMIN_SESSION_VERIFY_URL`. They support doctor directory management, staff account management and admin activity history.
 
 The API retains the existing response field names, validation messages, booking reference format, and demo fee fields. API errors use the `{ "error": "..." }` shape consumed by the UI. Role-based write restrictions for doctor sessions are enforced by the Node frontend gateway.
 
@@ -81,5 +81,7 @@ The frontend Node service can continue forwarding requests to this backend with:
 ```text
 PYTHON_API_URL=https://your-backend.onrender.com
 ```
+
+For local development, set `ADMIN_SESSION_VERIFY_URL=http://localhost:3000/auth/verify-session` when running the Java API directly. The Docker Compose configuration points the API container to `host.docker.internal:3000` by default.
 
 The setting name remains unchanged for compatibility with the existing frontend deployment.
