@@ -22,6 +22,8 @@ import java.util.Map;
 import java.util.Locale;
 import javax.crypto.SecretKeyFactory;
 import javax.crypto.spec.PBEKeySpec;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
@@ -42,6 +44,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/api/admin")
 public class AdminController {
+    private static final Logger LOGGER = LoggerFactory.getLogger(AdminController.class);
     private static final int PASSWORD_ITERATIONS = 210_000;
     private static final int PASSWORD_BYTES = 32;
     private static final List<String> STAFF_ROLES = List.of("admin", "receptionist");
@@ -49,7 +52,8 @@ public class AdminController {
     private final String sessionVerifyUrl;
     private final ObjectMapper objectMapper;
     private final HttpClient httpClient = HttpClient.newBuilder()
-            .connectTimeout(Duration.ofSeconds(2))
+            .connectTimeout(Duration.ofSeconds(5))
+            .followRedirects(HttpClient.Redirect.NORMAL)
             .build();
     private final SecureRandom secureRandom = new SecureRandom();
     private final Map<String, ArrayDeque<Long>> failedLogins = new LinkedHashMap<>();
@@ -57,10 +61,11 @@ public class AdminController {
     public AdminController(
             JdbcTemplate jdbc,
             ObjectMapper objectMapper,
-            @Value("${admin.session.verify-url}") String sessionVerifyUrl) {
+            @Value("${admin.session.verify-url:}") String sessionVerifyUrl) {
         this.jdbc = jdbc;
         this.objectMapper = objectMapper;
-        this.sessionVerifyUrl = sessionVerifyUrl;
+        this.sessionVerifyUrl = MediOpdApiApplication.resolveSessionVerifyUrl(sessionVerifyUrl);
+        LOGGER.info("Using session verify URL: {}", this.sessionVerifyUrl);
     }
 
     @PostMapping("/authenticate")
@@ -761,7 +766,7 @@ public class AdminController {
         }
         try {
             HttpRequest request = HttpRequest.newBuilder(URI.create(sessionVerifyUrl))
-                    .timeout(Duration.ofSeconds(4))
+                    .timeout(Duration.ofSeconds(10))
                     .header("X-Session-Token", sessionToken)
                     .POST(HttpRequest.BodyPublishers.noBody())
                     .build();
@@ -770,6 +775,7 @@ public class AdminController {
                 throw new ApiException(403, "Administrator access is required.");
             }
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
+                LOGGER.warn("Administrator session verification failed at {} with HTTP {}", sessionVerifyUrl, response.statusCode());
                 throw new ApiException(503, "Administrator session could not be verified.");
             }
             JsonNode session = objectMapper.readTree(response.body());
@@ -780,8 +786,11 @@ public class AdminController {
             throw error;
         } catch (InterruptedException error) {
             Thread.currentThread().interrupt();
+            LOGGER.warn("Administrator session verification interrupted for {}: {}", sessionVerifyUrl, error.getMessage());
             throw new ApiException(503, "Administrator session could not be verified.");
         } catch (IOException | IllegalArgumentException error) {
+            LOGGER.warn("Administrator session verification failed for {}: {} - {}",
+                    sessionVerifyUrl, error.getClass().getSimpleName(), error.getMessage());
             throw new ApiException(503, "Administrator session could not be verified.");
         }
     }

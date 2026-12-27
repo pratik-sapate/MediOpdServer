@@ -11,6 +11,8 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
@@ -28,18 +30,22 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/api")
 public class AdmissionController {
+    private static final Logger LOGGER = LoggerFactory.getLogger(AdmissionController.class);
     private final JdbcTemplate jdbc;
     private final ObjectMapper objectMapper;
     private final String sessionVerifyUrl;
-    private final HttpClient httpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build();
+    private final HttpClient httpClient = HttpClient.newBuilder()
+            .connectTimeout(Duration.ofSeconds(5))
+            .followRedirects(HttpClient.Redirect.NORMAL)
+            .build();
 
     public AdmissionController(
             JdbcTemplate jdbc,
             ObjectMapper objectMapper,
-            @Value("${admin.session.verify-url}") String sessionVerifyUrl) {
+            @Value("${admin.session.verify-url:}") String sessionVerifyUrl) {
         this.jdbc = jdbc;
         this.objectMapper = objectMapper;
-        this.sessionVerifyUrl = sessionVerifyUrl;
+        this.sessionVerifyUrl = MediOpdApiApplication.resolveSessionVerifyUrl(sessionVerifyUrl);
     }
 
     @GetMapping("/admission-options")
@@ -166,7 +172,7 @@ public class AdmissionController {
         if (sessionToken == null || sessionToken.isBlank()) throw new ApiException(403, "Doctor sign-in is required.");
         try {
             HttpRequest request = HttpRequest.newBuilder(URI.create(sessionVerifyUrl))
-                    .timeout(Duration.ofSeconds(4))
+                    .timeout(Duration.ofSeconds(10))
                     .header("X-Session-Token", sessionToken)
                     .POST(HttpRequest.BodyPublishers.noBody())
                     .build();
@@ -175,6 +181,7 @@ public class AdmissionController {
                 throw new ApiException(403, "Your doctor session has ended. Sign in again.");
             }
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
+                LOGGER.warn("Doctor session verification failed at {} with HTTP {}", sessionVerifyUrl, response.statusCode());
                 throw new ApiException(503, "Doctor session could not be verified.");
             }
             JsonNode session = objectMapper.readTree(response.body());
@@ -188,8 +195,11 @@ public class AdmissionController {
             throw error;
         } catch (InterruptedException error) {
             Thread.currentThread().interrupt();
+            LOGGER.warn("Doctor session verification interrupted for {}: {}", sessionVerifyUrl, error.getMessage());
             throw new ApiException(503, "Doctor session could not be verified.");
         } catch (IOException | IllegalArgumentException error) {
+            LOGGER.warn("Doctor session verification failed for {}: {} - {}",
+                    sessionVerifyUrl, error.getClass().getSimpleName(), error.getMessage());
             throw new ApiException(503, "Doctor session could not be verified.");
         }
     }

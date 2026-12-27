@@ -16,9 +16,23 @@ import org.springframework.context.annotation.Bean;
 
 @SpringBootApplication
 public class MediOpdApiApplication {
+    static final String DEFAULT_LOCAL_SESSION_VERIFY_URL = "http://localhost:3000/auth/verify-session";
+    static final String DEFAULT_RENDER_SESSION_VERIFY_URL = "https://medicore-public-demo.onrender.com/auth/verify-session";
+
     public static void main(String[] args) {
         loadDotEnv();
         SpringApplication.run(MediOpdApiApplication.class, args);
+    }
+
+    static String resolveSessionVerifyUrl(String configuredUrl) {
+        String trimmed = configuredUrl == null ? "" : configuredUrl.trim();
+        if (!trimmed.isEmpty()) {
+            return trimmed;
+        }
+        if ("true".equalsIgnoreCase(System.getenv("RENDER"))) {
+            return DEFAULT_RENDER_SESSION_VERIFY_URL;
+        }
+        return DEFAULT_LOCAL_SESSION_VERIFY_URL;
     }
 
     private static void loadDotEnv() {
