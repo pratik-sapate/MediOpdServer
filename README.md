@@ -1,6 +1,6 @@
 # MediOPD Care Backend
 
-The API is implemented in Java with Spring Boot and PostgreSQL. It keeps the existing `/api/*` contract used by the Node.js frontend. The service initializes and seeds its PostgreSQL schema from `src/main/resources/schema.sql` on startup.
+The API is implemented in Java with Spring Boot and PostgreSQL. It keeps the existing `/api/*` contract used by the Node.js frontend. The service initializes and seeds its PostgreSQL schema from `src/main/resources/schema.sql` on startup, including consultation rooms from doctors' current room numbers, two 10-bed general wards, six single-patient AC rooms and ten single-patient private non-AC rooms.
 
 ## Run locally
 
@@ -72,8 +72,11 @@ The container listens on Render's `PORT` environment variable and falls back to 
 - `POST /api/follow-ups`
 - `PUT /api/follow-ups/{follow_up_id}`
 - `POST /api/appointments`
+- `GET /api/admission-options` returns active admission rooms with free bed counts and active nurse/compounder options for the signed-in doctor.
+- `GET /api/admissions`, `POST /api/admissions`, and `POST /api/admissions/{id}/discharge` list, create and discharge admissions for the linked doctor profile. A bed is assigned transactionally from the selected room's configured capacity.
 - `/api/admin/authenticate` validates staff sign-in credentials. Other `/api/admin/*` routes require an administrator session supplied by the Node gateway and verified through `ADMIN_SESSION_VERIFY_URL`. They support doctor profile and optional doctor login management, receptionist/admin accounts, review history and admin activity.
 - `GET /api/admin/performance` reports doctor patients with appointments and appointment totals, plus receptionist patient registrations and bookings for the last 30 days. Patient and appointment creator usernames are recorded on new writes through the Node gateway.
+- `GET /api/admin/facilities`, `POST /api/admin/rooms`, `PATCH /api/admin/rooms/{id}`, `POST /api/admin/care-staff`, and `PATCH /api/admin/care-staff/{id}` configure consultation/admission room capacity and the active nurse/compounder roster.
 - `GET/POST /api/admin/doctors/{id}/reviews` and `GET/POST /api/admin/staff/{id}/reviews` store dated reviews, 1–5 ratings, notes, reviewer usernames and next review dates. Review records remain attached when an account is soft-deleted.
 - `DELETE /api/admin/doctors/{id}` soft-deletes a doctor profile and its linked sign-in. `DELETE /api/admin/staff/{id}` soft-deletes receptionist accounts and unlinked legacy doctor logins. Linked doctor access is managed from its doctor profile; records and review history remain in PostgreSQL.
 

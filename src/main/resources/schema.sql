@@ -1,4 +1,19 @@
 -- Tables for the small MediOPD Care demo.
+CREATE TABLE IF NOT EXISTS clinic_rooms (
+    id SERIAL PRIMARY KEY,
+    room_code VARCHAR(40) NOT NULL,
+    name VARCHAR(100) NOT NULL,
+    room_type VARCHAR(30) NOT NULL CHECK (room_type IN ('consultation', 'general', 'private')),
+    capacity INTEGER NOT NULL DEFAULT 1 CHECK (capacity BETWEEN 1 AND 100),
+    is_ac BOOLEAN NOT NULL DEFAULT FALSE,
+    is_active BOOLEAN NOT NULL DEFAULT TRUE,
+    is_deleted BOOLEAN NOT NULL DEFAULT FALSE,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS clinic_rooms_code_ci
+    ON clinic_rooms (LOWER(room_code));
+
 CREATE TABLE IF NOT EXISTS doctors (
     id SERIAL PRIMARY KEY,
     name VARCHAR(100) NOT NULL UNIQUE,
@@ -7,6 +22,7 @@ CREATE TABLE IF NOT EXISTS doctors (
     credentials VARCHAR(60),
     experience_years INTEGER,
     room_number VARCHAR(30),
+    room_id INTEGER REFERENCES clinic_rooms(id),
     start_date DATE,
     next_review_date DATE,
     is_deleted BOOLEAN NOT NULL DEFAULT FALSE
@@ -16,6 +32,7 @@ ALTER TABLE doctors ADD COLUMN IF NOT EXISTS is_deleted BOOLEAN NOT NULL DEFAULT
 ALTER TABLE doctors ADD COLUMN IF NOT EXISTS credentials VARCHAR(60);
 ALTER TABLE doctors ADD COLUMN IF NOT EXISTS experience_years INTEGER;
 ALTER TABLE doctors ADD COLUMN IF NOT EXISTS room_number VARCHAR(30);
+ALTER TABLE doctors ADD COLUMN IF NOT EXISTS room_id INTEGER REFERENCES clinic_rooms(id);
 ALTER TABLE doctors ADD COLUMN IF NOT EXISTS start_date DATE;
 ALTER TABLE doctors ADD COLUMN IF NOT EXISTS next_review_date DATE;
 
@@ -133,6 +150,60 @@ CREATE INDEX IF NOT EXISTS staff_reviews_doctor_date_idx
 CREATE INDEX IF NOT EXISTS staff_reviews_account_date_idx
     ON staff_reviews (staff_account_id, review_date DESC) WHERE staff_account_id IS NOT NULL;
 
+CREATE TABLE IF NOT EXISTS care_staff (
+    id BIGSERIAL PRIMARY KEY,
+    name VARCHAR(100) NOT NULL,
+    role VARCHAR(20) NOT NULL CHECK (role IN ('nurse', 'compounder')),
+    phone VARCHAR(30),
+    is_active BOOLEAN NOT NULL DEFAULT TRUE,
+    is_deleted BOOLEAN NOT NULL DEFAULT FALSE,
+    created_by VARCHAR(80),
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS admissions (
+    id BIGSERIAL PRIMARY KEY,
+    patient_id INTEGER NOT NULL REFERENCES patients(id),
+    doctor_id INTEGER NOT NULL REFERENCES doctors(id),
+    room_id INTEGER NOT NULL REFERENCES clinic_rooms(id),
+    bed_number INTEGER NOT NULL CHECK (bed_number BETWEEN 1 AND 100),
+    care_staff_id BIGINT NOT NULL REFERENCES care_staff(id),
+    status VARCHAR(20) NOT NULL DEFAULT 'Admitted' CHECK (status IN ('Admitted', 'Discharged')),
+    admission_notes VARCHAR(2000) NOT NULL DEFAULT '',
+    admitted_by_username VARCHAR(80) NOT NULL,
+    admitted_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    discharged_by_username VARCHAR(80),
+    discharged_at TIMESTAMP
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS admissions_active_patient_unique
+    ON admissions (patient_id) WHERE status = 'Admitted';
+CREATE UNIQUE INDEX IF NOT EXISTS admissions_active_bed_unique
+    ON admissions (room_id, bed_number) WHERE status = 'Admitted';
+CREATE INDEX IF NOT EXISTS admissions_doctor_status_idx
+    ON admissions (doctor_id, status, admitted_at DESC);
+
+INSERT INTO clinic_rooms (room_code, name, room_type, capacity, is_ac) VALUES
+    ('GEN-01', 'General Ward 1', 'general', 10, FALSE),
+    ('GEN-02', 'General Ward 2', 'general', 10, FALSE),
+    ('AC-01', 'AC Room 1', 'private', 1, TRUE),
+    ('AC-02', 'AC Room 2', 'private', 1, TRUE),
+    ('AC-03', 'AC Room 3', 'private', 1, TRUE),
+    ('AC-04', 'AC Room 4', 'private', 1, TRUE),
+    ('AC-05', 'AC Room 5', 'private', 1, TRUE),
+    ('AC-06', 'AC Room 6', 'private', 1, TRUE),
+    ('PR-01', 'Private Non-AC 1', 'private', 1, FALSE),
+    ('PR-02', 'Private Non-AC 2', 'private', 1, FALSE),
+    ('PR-03', 'Private Non-AC 3', 'private', 1, FALSE),
+    ('PR-04', 'Private Non-AC 4', 'private', 1, FALSE),
+    ('PR-05', 'Private Non-AC 5', 'private', 1, FALSE),
+    ('PR-06', 'Private Non-AC 6', 'private', 1, FALSE),
+    ('PR-07', 'Private Non-AC 7', 'private', 1, FALSE),
+    ('PR-08', 'Private Non-AC 8', 'private', 1, FALSE),
+    ('PR-09', 'Private Non-AC 9', 'private', 1, FALSE),
+    ('PR-10', 'Private Non-AC 10', 'private', 1, FALSE)
+ON CONFLICT DO NOTHING;
+
 INSERT INTO doctors (name, specialty, is_available, credentials, experience_years, room_number) VALUES
     ('Dr. Robert Chen', 'Cardiology', TRUE, 'MD', 12, '204'),
     ('Dr. Sarah Jenkins', 'Pediatrics', TRUE, 'MBBS', 8, '108'),
@@ -147,6 +218,19 @@ ON CONFLICT (name) DO UPDATE SET
     credentials = COALESCE(doctors.credentials, EXCLUDED.credentials),
     experience_years = COALESCE(doctors.experience_years, EXCLUDED.experience_years),
     room_number = COALESCE(doctors.room_number, EXCLUDED.room_number);
+
+INSERT INTO clinic_rooms (room_code, name, room_type, capacity, is_ac)
+SELECT DISTINCT room_number, 'Consultation Room ' || room_number, 'consultation', 1, FALSE
+FROM doctors
+WHERE room_number IS NOT NULL AND BTRIM(room_number) <> ''
+ON CONFLICT DO NOTHING;
+
+UPDATE doctors d
+SET room_id = r.id
+FROM clinic_rooms r
+WHERE d.room_id IS NULL
+  AND r.room_type = 'consultation'
+  AND LOWER(r.room_code) = LOWER(d.room_number);
 
 INSERT INTO patients (name, phone, email, age, gender, blood_group, allergies) VALUES
     ('Alice Johnson', '9000000101', 'alice@example.com', 29, 'Female', 'A+', ''),

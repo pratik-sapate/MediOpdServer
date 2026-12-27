@@ -114,7 +114,7 @@ public class AdminController {
         return Map.of("doctors", jdbc.queryForList(
                 """
                 SELECT d.id, d.name, d.specialty, d.is_available, d.is_deleted, d.credentials,
-                       d.experience_years, d.room_number, d.start_date, d.next_review_date,
+                       d.experience_years, d.room_number, d.room_id, d.start_date, d.next_review_date,
                        s.id AS login_staff_id, s.username AS login_username,
                        s.is_active AS login_is_active, s.is_deleted AS login_is_deleted,
                        latest_review.review_date AS last_review_date, latest_review.rating AS last_review_rating,
@@ -139,29 +139,35 @@ public class AdminController {
         String name = text(details.get("name")).trim();
         String specialty = text(details.get("specialty")).trim();
         String credentials = text(details.get("credentials")).trim();
-        String roomNumber = text(details.get("room_number")).trim();
+        Integer roomId = optionalRoomId(details.get("room_id"));
+        String roomNumber = resolveConsultationRoomNumber(roomId, text(details.get("room_number")).trim());
         Integer experience = optionalInteger(details.get("experience_years"));
         String startDate = optionalDate(details.get("start_date"), "start date");
         String nextReviewDate = optionalDate(details.get("next_review_date"), "next review date");
         boolean createLogin = Boolean.TRUE.equals(details.get("create_login"));
+        Long linkLoginStaffId = optionalStaffId(details.get("link_login_staff_id"));
         String loginUsername = text(details.get("login_username")).trim();
         String loginPassword = text(details.get("login_password"));
         validateDoctor(name, specialty, credentials, roomNumber, experience);
+        if (createLogin && linkLoginStaffId != null) throw new ApiException(400, "Choose either a new sign-in or an existing doctor sign-in.");
         if (createLogin) validateStaffCredentials(loginUsername, loginPassword);
         try {
             Map<String, Object> inserted = jdbc.queryForMap("""
-                    INSERT INTO doctors (name, specialty, is_available, credentials, experience_years, room_number, start_date, next_review_date)
-                    VALUES (?, ?, ?, ?, ?, ?, ?::date, ?::date)
+                    INSERT INTO doctors (name, specialty, is_available, credentials, experience_years, room_number, room_id, start_date, next_review_date)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?::date, ?::date)
                     RETURNING id
                     """, name, specialty, booleanValue(details.get("is_available"), true),
-                    blankToNull(credentials), experience, blankToNull(roomNumber), startDate, nextReviewDate);
+                    blankToNull(credentials), experience, blankToNull(roomNumber), roomId, startDate, nextReviewDate);
             Object doctorId = inserted.get("id");
             if (createLogin) insertDoctorLogin(doctorId, loginUsername, loginPassword, text(details.get("admin_username")), startDate);
+            if (linkLoginStaffId != null) linkDoctorLogin(doctorId, linkLoginStaffId, startDate);
             Map<String, Object> doctor = loadDoctor(doctorId);
             logActivity(text(details.get("admin_username")), "created", "doctor", doctorId,
                     "Added doctor " + name + " (" + specialty + ").");
             if (createLogin) logActivity(text(details.get("admin_username")), "created", "staff", doctor.get("login_staff_id"),
                     "Created doctor sign-in account " + loginUsername + ".");
+            if (linkLoginStaffId != null) logActivity(text(details.get("admin_username")), "linked", "staff", linkLoginStaffId,
+                    "Linked an existing doctor sign-in to " + name + ".");
             return ResponseEntity.status(HttpStatus.CREATED).body(Map.of("doctor", doctor));
         } catch (DataIntegrityViolationException error) {
             throw new ApiException(409, "A doctor with this name already exists.");
@@ -179,19 +185,25 @@ public class AdminController {
         String name = text(details.get("name")).trim();
         String specialty = text(details.get("specialty")).trim();
         String credentials = text(details.get("credentials")).trim();
-        String roomNumber = text(details.get("room_number")).trim();
+        Integer roomId = optionalRoomId(details.get("room_id"));
+        String roomNumber = resolveConsultationRoomNumber(roomId, text(details.get("room_number")).trim());
         Integer experience = optionalInteger(details.get("experience_years"));
         String startDate = optionalDate(details.get("start_date"), "start date");
         String nextReviewDate = optionalDate(details.get("next_review_date"), "next review date");
         boolean createLogin = Boolean.TRUE.equals(details.get("create_login"));
+        Long linkLoginStaffId = optionalStaffId(details.get("link_login_staff_id"));
         String loginUsername = text(details.get("login_username")).trim();
         String loginPassword = text(details.get("login_password"));
         validateDoctor(name, specialty, credentials, roomNumber, experience);
+        if (createLogin && linkLoginStaffId != null) throw new ApiException(400, "Choose either a new sign-in or an existing doctor sign-in.");
         if (createLogin) {
             if (!jdbc.queryForList("SELECT id FROM staff_accounts WHERE doctor_id = ?", id).isEmpty()) {
                 throw new ApiException(409, "This doctor already has a sign-in account.");
             }
             validateStaffCredentials(loginUsername, loginPassword);
+        }
+        if (linkLoginStaffId != null && !jdbc.queryForList("SELECT id FROM staff_accounts WHERE doctor_id = ?", id).isEmpty()) {
+            throw new ApiException(409, "This doctor already has a sign-in account.");
         }
         if (!(details.get("is_available") instanceof Boolean available)) {
             throw new ApiException(400, "Choose whether the doctor is available.");
@@ -199,18 +211,21 @@ public class AdminController {
         try {
             List<Map<String, Object>> rows = jdbc.queryForList("""
                     UPDATE doctors SET name = ?, specialty = ?, is_available = ?, credentials = ?,
-                        experience_years = ?, room_number = ?, start_date = ?::date, next_review_date = ?::date
+                        experience_years = ?, room_number = ?, room_id = ?, start_date = ?::date, next_review_date = ?::date
                     WHERE id = ? AND is_deleted = FALSE
                     RETURNING id
                     """, name, specialty, available, blankToNull(credentials), experience,
-                    blankToNull(roomNumber), startDate, nextReviewDate, id);
+                    blankToNull(roomNumber), roomId, startDate, nextReviewDate, id);
             if (rows.isEmpty()) throw new ApiException(404, "Doctor not found.");
             if (createLogin) insertDoctorLogin(rows.get(0).get("id"), loginUsername, loginPassword, text(details.get("admin_username")), startDate);
+            if (linkLoginStaffId != null) linkDoctorLogin(rows.get(0).get("id"), linkLoginStaffId, startDate);
             Map<String, Object> doctor = loadDoctor(rows.get(0).get("id"));
             logActivity(text(details.get("admin_username")), "updated", "doctor", id,
                     "Updated " + name + "; " + (available ? "available" : "unavailable") + ".");
             if (createLogin) logActivity(text(details.get("admin_username")), "created", "staff", doctor.get("login_staff_id"),
                     "Created doctor sign-in account " + loginUsername + ".");
+            if (linkLoginStaffId != null) logActivity(text(details.get("admin_username")), "linked", "staff", linkLoginStaffId,
+                    "Linked an existing doctor sign-in to " + name + ".");
             return Map.of("doctor", doctor);
         } catch (DataIntegrityViolationException error) {
             throw new ApiException(409, "A doctor with this name already exists.");
@@ -411,6 +426,169 @@ public class AdminController {
                         """));
     }
 
+    @GetMapping("/facilities")
+    public Map<String, Object> facilities(@RequestHeader(value = "X-Admin-Session", required = false) String sessionToken) {
+        authorize(sessionToken);
+        return Map.of(
+                "rooms", jdbc.queryForList("""
+                        SELECT r.id, r.room_code, r.name, r.room_type, r.capacity, r.is_ac, r.is_active, r.is_deleted,
+                               COUNT(a.id) FILTER (WHERE a.status = 'Admitted') AS occupied,
+                               GREATEST(r.capacity - COUNT(a.id) FILTER (WHERE a.status = 'Admitted'), 0)::int AS available_beds
+                        FROM clinic_rooms r
+                        LEFT JOIN admissions a ON a.room_id = r.id
+                        GROUP BY r.id
+                        ORDER BY CASE r.room_type WHEN 'consultation' THEN 0 WHEN 'general' THEN 1 ELSE 2 END,
+                                 r.room_code
+                        """),
+                "care_staff", jdbc.queryForList("""
+                        SELECT c.id, c.name, c.role, c.phone, c.is_active, c.is_deleted,
+                               COUNT(a.id) FILTER (WHERE a.status = 'Admitted') AS active_assignments
+                        FROM care_staff c
+                        LEFT JOIN admissions a ON a.care_staff_id = c.id
+                        GROUP BY c.id
+                        ORDER BY c.name
+                        """));
+    }
+
+    @PostMapping("/rooms")
+    @Transactional
+    public ResponseEntity<Map<String, Object>> createRoom(
+            @RequestHeader(value = "X-Admin-Session", required = false) String sessionToken,
+            @RequestBody(required = false) Map<String, Object> body) {
+        authorize(sessionToken);
+        Map<String, Object> details = body == null ? Map.of() : body;
+        String code = text(details.get("room_code")).trim();
+        String name = text(details.get("name")).trim();
+        String roomType = text(details.get("room_type")).trim();
+        int capacity = roomCapacity(details.get("capacity"));
+        if (!(details.get("is_ac") instanceof Boolean isAc)) throw new ApiException(400, "Choose whether the room has air conditioning.");
+        validateRoom(code, name, roomType);
+        try {
+            Map<String, Object> room = jdbc.queryForMap("""
+                    INSERT INTO clinic_rooms (room_code, name, room_type, capacity, is_ac)
+                    VALUES (?, ?, ?, ?, ?)
+                    RETURNING id, room_code, name, room_type, capacity, is_ac, is_active, is_deleted
+                    """, code, name, roomType, capacity, isAc);
+            logActivity(text(details.get("admin_username")), "created", "room", room.get("id"),
+                    "Added " + roomType + " room " + code + ".");
+            return ResponseEntity.status(HttpStatus.CREATED).body(Map.of("room", room));
+        } catch (DataIntegrityViolationException error) {
+            throw new ApiException(409, "A room with this code already exists.");
+        }
+    }
+
+    @PatchMapping("/rooms/{id}")
+    @Transactional
+    public Map<String, Object> updateRoom(
+            @RequestHeader(value = "X-Admin-Session", required = false) String sessionToken,
+            @PathVariable int id,
+            @RequestBody(required = false) Map<String, Object> body) {
+        authorize(sessionToken);
+        Map<String, Object> details = body == null ? Map.of() : body;
+        String code = text(details.get("room_code")).trim();
+        String name = text(details.get("name")).trim();
+        String roomType = text(details.get("room_type")).trim();
+        int capacity = roomCapacity(details.get("capacity"));
+        if (!(details.get("is_ac") instanceof Boolean isAc)
+                || !(details.get("is_active") instanceof Boolean isActive)) {
+            throw new ApiException(400, "Choose room air-conditioning and availability settings.");
+        }
+        validateRoom(code, name, roomType);
+        List<Map<String, Object>> existingRows = jdbc.queryForList(
+                "SELECT room_type, is_deleted FROM clinic_rooms WHERE id = ? FOR UPDATE", id);
+        if (existingRows.isEmpty() || Boolean.TRUE.equals(existingRows.get(0).get("is_deleted"))) {
+            throw new ApiException(404, "Room not found.");
+        }
+        String oldType = text(existingRows.get(0).get("room_type"));
+        Integer occupied = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM admissions WHERE room_id = ? AND status = 'Admitted'", Integer.class, id);
+        Integer highestOccupiedBed = jdbc.queryForObject(
+                "SELECT COALESCE(MAX(bed_number), 0) FROM admissions WHERE room_id = ? AND status = 'Admitted'", Integer.class, id);
+        Integer assignedDoctors = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM doctors WHERE room_id = ? AND is_deleted = FALSE", Integer.class, id);
+        if (occupied != null && occupied > capacity) throw new ApiException(409, "Room capacity cannot be lower than its current occupancy.");
+        if (highestOccupiedBed != null && highestOccupiedBed > capacity) throw new ApiException(409, "Room capacity cannot be lower than its highest occupied bed number.");
+        if (occupied != null && occupied > 0 && (!isActive || !oldType.equals(roomType))) {
+            throw new ApiException(409, "Move or discharge admitted patients before changing this room's type or availability.");
+        }
+        if ("consultation".equals(oldType) && assignedDoctors != null && assignedDoctors > 0
+                && (!isActive || !"consultation".equals(roomType))) {
+            throw new ApiException(409, "Reassign the doctors using this room before changing its type or availability.");
+        }
+        try {
+            Map<String, Object> room = jdbc.queryForMap("""
+                    UPDATE clinic_rooms
+                    SET room_code = ?, name = ?, room_type = ?, capacity = ?, is_ac = ?, is_active = ?
+                    WHERE id = ? AND is_deleted = FALSE
+                    RETURNING id, room_code, name, room_type, capacity, is_ac, is_active, is_deleted
+                    """, code, name, roomType, capacity, isAc, isActive, id);
+            if ("consultation".equals(oldType) && "consultation".equals(roomType)) {
+                jdbc.update("UPDATE doctors SET room_number = ? WHERE room_id = ? AND is_deleted = FALSE", code, id);
+            }
+            logActivity(text(details.get("admin_username")), "updated", "room", id,
+                    "Updated room " + code + ".");
+            return Map.of("room", room);
+        } catch (DataIntegrityViolationException error) {
+            throw new ApiException(409, "A room with this code already exists.");
+        }
+    }
+
+    @PostMapping("/care-staff")
+    @Transactional
+    public ResponseEntity<Map<String, Object>> createCareStaff(
+            @RequestHeader(value = "X-Admin-Session", required = false) String sessionToken,
+            @RequestBody(required = false) Map<String, Object> body) {
+        authorize(sessionToken);
+        Map<String, Object> details = body == null ? Map.of() : body;
+        String name = text(details.get("name")).trim();
+        String role = text(details.get("role")).trim();
+        String phone = text(details.get("phone")).trim();
+        validateCareStaff(name, role, phone);
+        try {
+            Map<String, Object> staff = jdbc.queryForMap("""
+                    INSERT INTO care_staff (name, role, phone, created_by)
+                    VALUES (?, ?, ?, ?)
+                    RETURNING id, name, role, phone, is_active, is_deleted
+                    """, name, role, blankToNull(phone), text(details.get("admin_username")));
+            logActivity(text(details.get("admin_username")), "created", "care-staff", staff.get("id"),
+                    "Added " + role + " " + name + ".");
+            return ResponseEntity.status(HttpStatus.CREATED).body(Map.of("care_staff", staff));
+        } catch (DataIntegrityViolationException error) {
+            throw new ApiException(409, "Could not save this care team member.");
+        }
+    }
+
+    @PatchMapping("/care-staff/{id}")
+    @Transactional
+    public Map<String, Object> updateCareStaff(
+            @RequestHeader(value = "X-Admin-Session", required = false) String sessionToken,
+            @PathVariable long id,
+            @RequestBody(required = false) Map<String, Object> body) {
+        authorize(sessionToken);
+        Map<String, Object> details = body == null ? Map.of() : body;
+        String name = text(details.get("name")).trim();
+        String role = text(details.get("role")).trim();
+        String phone = text(details.get("phone")).trim();
+        if (!(details.get("is_active") instanceof Boolean isActive)) throw new ApiException(400, "Choose whether the care team member is active.");
+        validateCareStaff(name, role, phone);
+        List<Map<String, Object>> existing = jdbc.queryForList(
+                "SELECT is_deleted FROM care_staff WHERE id = ? FOR UPDATE", id);
+        if (existing.isEmpty() || Boolean.TRUE.equals(existing.get(0).get("is_deleted"))) throw new ApiException(404, "Care team member not found.");
+        Integer assigned = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM admissions WHERE care_staff_id = ? AND status = 'Admitted'", Integer.class, id);
+        if (!isActive && assigned != null && assigned > 0) {
+            throw new ApiException(409, "Reassign or discharge this member's current patients before deactivating them.");
+        }
+        Map<String, Object> staff = jdbc.queryForMap("""
+                UPDATE care_staff SET name = ?, role = ?, phone = ?, is_active = ?
+                WHERE id = ? AND is_deleted = FALSE
+                RETURNING id, name, role, phone, is_active, is_deleted
+                """, name, role, blankToNull(phone), isActive, id);
+        logActivity(text(details.get("admin_username")), isActive ? "updated" : "deactivated", "care-staff", id,
+                (isActive ? "Updated " : "Deactivated ") + role + " " + name + ".");
+        return Map.of("care_staff", staff);
+    }
+
     @GetMapping("/doctors/{id}/reviews")
     public Map<String, Object> doctorReviews(
             @RequestHeader(value = "X-Admin-Session", required = false) String sessionToken,
@@ -458,7 +636,7 @@ public class AdminController {
     private Map<String, Object> loadDoctor(Object doctorId) {
         return jdbc.queryForMap("""
                 SELECT d.id, d.name, d.specialty, d.is_available, d.is_deleted, d.credentials,
-                       d.experience_years, d.room_number, d.start_date, d.next_review_date,
+                       d.experience_years, d.room_number, d.room_id, d.start_date, d.next_review_date,
                        s.id AS login_staff_id, s.username AS login_username,
                        s.is_active AS login_is_active, s.is_deleted AS login_is_deleted,
                        latest_review.review_date AS last_review_date, latest_review.rating AS last_review_rating,
@@ -483,6 +661,23 @@ public class AdminController {
                     """, username, doctorId, record.salt(), record.hash(), createdBy, startDate);
         } catch (DataIntegrityViolationException error) {
             throw new ApiException(409, "That username is already in use.");
+        }
+    }
+
+    private void linkDoctorLogin(Object doctorId, long staffId, String startDate) {
+        if (!jdbc.queryForList("SELECT id FROM staff_accounts WHERE doctor_id = ?", doctorId).isEmpty()) {
+            throw new ApiException(409, "This doctor already has a sign-in account.");
+        }
+        try {
+            List<Map<String, Object>> rows = jdbc.queryForList("""
+                    UPDATE staff_accounts
+                    SET doctor_id = ?, start_date = COALESCE(start_date, ?::date)
+                    WHERE id = ? AND role = 'doctor' AND doctor_id IS NULL AND is_deleted = FALSE
+                    RETURNING id
+                    """, doctorId, startDate, staffId);
+            if (rows.isEmpty()) throw new ApiException(409, "That doctor sign-in is already linked or unavailable.");
+        } catch (DataIntegrityViolationException error) {
+            throw new ApiException(409, "That doctor sign-in is already linked or unavailable.");
         }
     }
 
@@ -636,6 +831,70 @@ public class AdminController {
         if (experience != null && (experience < 0 || experience > 80)) {
             throw new ApiException(400, "Experience must be a whole number from 0 to 80.");
         }
+    }
+
+    private Integer optionalRoomId(Object value) {
+        String raw = text(value).trim();
+        if (raw.isBlank()) return null;
+        try {
+            int id = Integer.parseInt(raw);
+            if (id < 1) throw new NumberFormatException();
+            return id;
+        } catch (NumberFormatException error) {
+            throw new ApiException(400, "Choose a consultation room from the list.");
+        }
+    }
+
+    private static Long optionalStaffId(Object value) {
+        String raw = text(value).trim();
+        if (raw.isBlank()) return null;
+        try {
+            long id = Long.parseLong(raw);
+            if (id < 1) throw new NumberFormatException();
+            return id;
+        } catch (NumberFormatException error) {
+            throw new ApiException(400, "Choose an existing doctor sign-in from the list.");
+        }
+    }
+
+    private String resolveConsultationRoomNumber(Integer roomId, String fallback) {
+        if (roomId == null) return fallback;
+        List<Map<String, Object>> rows = jdbc.queryForList("""
+                SELECT room_code FROM clinic_rooms
+                WHERE id = ? AND room_type = 'consultation' AND is_active = TRUE AND is_deleted = FALSE
+                """, roomId);
+        if (rows.isEmpty()) throw new ApiException(400, "Choose an active consultation room.");
+        return text(rows.get(0).get("room_code"));
+    }
+
+    private static int roomCapacity(Object value) {
+        try {
+            int capacity;
+            if (value instanceof Number number) {
+                if (number.doubleValue() != number.intValue()) throw new NumberFormatException();
+                capacity = number.intValue();
+            } else {
+                capacity = Integer.parseInt(text(value).trim());
+            }
+            if (capacity < 1 || capacity > 100) throw new NumberFormatException();
+            return capacity;
+        } catch (NumberFormatException error) {
+            throw new ApiException(400, "Room capacity must be a whole number from 1 to 100.");
+        }
+    }
+
+    private static void validateRoom(String code, String name, String roomType) {
+        if (!code.matches("[A-Za-z0-9-]{1,30}")) throw new ApiException(400, "Use a room code with letters, numbers or dashes (up to 30 characters).");
+        if (name.isBlank() || name.length() > 100) throw new ApiException(400, "Enter a room name up to 100 characters.");
+        if (!List.of("consultation", "general", "private").contains(roomType)) {
+            throw new ApiException(400, "Choose Consultation, General or Private room type.");
+        }
+    }
+
+    private static void validateCareStaff(String name, String role, String phone) {
+        if (name.isBlank() || name.length() > 100) throw new ApiException(400, "Enter a care team member name up to 100 characters.");
+        if (!List.of("nurse", "compounder").contains(role)) throw new ApiException(400, "Choose Nurse or Compounder.");
+        if (phone.length() > 30) throw new ApiException(400, "Phone number must be 30 characters or fewer.");
     }
 
     private static Integer optionalInteger(Object value) {
